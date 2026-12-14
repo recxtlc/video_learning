@@ -15,7 +15,7 @@ install.bat            :: normal install
 install.bat whisper    :: also install faster-whisper (for videos with no subtitle file)
 ```
 
-It runs `pip install -e .`, which uses `setup.py` to create `video-transcript.exe`, `video-study.exe` and `video-quiz.exe`. It also makes sure Python's Scripts folder is on your user PATH, so the commands work in CMD, PowerShell and Windows Terminal. Open a **new** terminal afterwards.
+It runs `pip install -e .`, which uses `setup.py` to create `video-transcript.exe`, `video-study.exe`, `video-quiz.exe` and `video-feynman.exe`. It also makes sure Python's Scripts folder is on your user PATH, so the commands work in CMD, PowerShell and Windows Terminal. Open a **new** terminal afterwards.
 
 The install is editable (`-e`), so changes you make to the code here take effect immediately with no reinstall. If you move this folder, run `install.bat` again.
 
@@ -92,6 +92,18 @@ Any other exam name works as well (`--exam "AWS SAA-C03"`): it gets a generic ex
 | `video-quiz study --stats` | how many items are new, due today, due tomorrow and known well |
 
 **Spaced repetition.** Every answer, in any mode, updates a schedule in `progress.json` using SM-2 (the algorithm Anki grew from). After each flashcard you grade yourself: `1` forgot, `2` hard, `3` good, `4` easy. Quiz questions count as `3` good when right and `1` forgot when wrong. Anything you forget comes back the next day; things you know move out to 6 days, then a few weeks, then months. Run `video-quiz study --cards --review` once a day and it only asks what is due.
+
+### video-feynman
+Learn by explaining. It picks one of the course's key concepts (ones due for review first), you explain it in plain words, and Claude checks your explanation against that lesson's transcript. You get a score out of 10, what you got right, what's wrong (with the timestamp to rewatch), what's missing, jargon you used without explaining, a plainer explanation, and a follow-up question. Then you can try again.
+
+| | |
+|---|---|
+| `video-feynman study` | one concept (due ones first, then new ones) |
+| `video-feynman study --concept "regression"` | a specific concept |
+| `video-feynman study --only "Module 2" -n 3` | three concepts from Module 2 |
+| `video-feynman study --list` | every concept with your last score and next review date |
+
+Scores feed the spaced-repetition schedule (a low score brings the concept back tomorrow), and every attempt is kept in `feynman_log.json`. Transcripts are read from `study\..\transcripts`; use `--transcripts DIR` if yours are elsewhere.
 
 ## Importing flashcards into Anki
 File → Import → `all_flashcards.csv`. The fields are Front, Back and Tags (the module name), separated by commas.

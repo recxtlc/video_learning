@@ -28,6 +28,7 @@ setup(
             "video-transcript=video_learning.transcribe:main",
             "video-study=video_learning.study:main",
             "video-quiz=video_learning.quiz:main",
+            "video-feynman=video_learning.feynman:main",
             "video-learning-fix-path=video_learning.pathfix:main",
         ],
     },
