@@ -122,6 +122,68 @@ It goes through the lessons in order, one request each, and shows Claude an outl
 
 Lessons already done are skipped on re-runs (`--force` to redo, `--only "Module 2"`, `--dry-run`, `--model`).
 
+## Web app
+
+Everything above also works in the browser: create a course, drop in its folder, then read the
+notes, review due flashcards, take quizzes and ISTQB mock exams, try Feynman mode and browse
+chapters and the skip list.
+
+### On your PC
+
+```
+video-web
+```
+
+Open http://127.0.0.1:8765. Courses are kept in `.\video-learning-data` (`--data` to change).
+Videos without subtitles are transcribed with Whisper (`pip install -e .[whisper]`); Claude needs
+`ant auth login` or `ANTHROPIC_API_KEY`, as for `video-study`.
+
+### On AWS (Terraform)
+
+```
+upload (browser) -> S3 -> API (Lambda function URL) -> SQS FIFO -> worker Lambda
+                                                                   |- Amazon Transcribe (videos without subtitles; EventBridge reports back)
+                                                                   |- Claude in Amazon Bedrock (packs, exam questions, chapters, Feynman)
+web UI: S3 + CloudFront          course list: DynamoDB            files: S3 courses/<id>/...
+```
+
+Nothing runs, and almost nothing costs, while you're not using it. You pay for Claude tokens
+on Bedrock, Amazon Transcribe minutes (only for videos without subtitles) and a little S3,
+Lambda, CloudFront and DynamoDB.
+
+Before the first deploy:
+
+1. Install the AWS CLI and sign in (`aws configure sso` or `aws configure`), and Terraform.
+2. In the Bedrock console for your region, open the model catalog and make sure the account can
+   use the Claude model (`anthropic.claude-sonnet-5-5` by default; Anthropic models ask for a
+   short use-case form the first time).
+
+Deploy:
+
+```
+pip install -e .[aws]
+python infra/build.py
+cd infra
+terraform init
+terraform apply                     # -var region=us-east-1 -var model=anthropic.claude-opus-5-5 ...
+terraform output site_url
+terraform output -raw access_token
+```
+
+Open the site URL and paste the access token when asked. After code changes run
+`python infra/build.py` and `terraform apply` again.
+
+Notes:
+
+- Uploads go straight from the browser to S3 (one file up to 5 GB).
+- On AWS, videos without subtitles must be .mp4, .webm, .m4a, .mp3, .wav, .flac or .ogg (what
+  Amazon Transcribe reads). Upload `.srt`/`.vtt` next to a video with the same name to skip
+  speech-to-text.
+- A long step stops before Lambda's 15-minute limit and queues itself to continue. A step that
+  fails 3 times lands in the dead-letter queue (`terraform output dead_letter_queue`); pressing
+  Process again resumes from where it stopped.
+- `terraform destroy` removes everything except the data bucket while it still has courses in it.
+
 ## Importing flashcards into Anki
 File → Import → `all_flashcards.csv`. The fields are Front, Back and Tags (the module name), separated by commas.
 
