@@ -75,6 +75,11 @@ Units that are already done are skipped, so re-running only does what's missing.
 | `video-quiz study -n 0 --only "Module 2"` | all questions from Module 2 |
 | `video-quiz study --cards` | flashcards: reveal, then mark known / not known |
 | `video-quiz study --retry` | only items you got wrong before (kept in `missed.json`) |
+| `video-quiz study --cards --review` | spaced repetition: only what's due today, plus up to 10 new cards (`--new N`) |
+| `video-quiz study --review` | the same for quiz questions |
+| `video-quiz study --stats` | how many items are new, due today, due tomorrow and known well |
+
+**Spaced repetition.** Every answer, in any mode, updates a schedule in `progress.json` using SM-2 (the algorithm Anki grew from). After each flashcard you grade yourself: `1` forgot, `2` hard, `3` good, `4` easy. Quiz questions count as `3` good when right and `1` forgot when wrong. Anything you forget comes back the next day; things you know move out to 6 days, then a few weeks, then months. Run `video-quiz study --cards --review` once a day and it only asks what is due.
 
 ## Importing flashcards into Anki
 File → Import → `all_flashcards.csv`. The fields are Front, Back and Tags (the module name), separated by commas.
