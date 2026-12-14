@@ -15,7 +15,7 @@ install.bat            :: normal install
 install.bat whisper    :: also install faster-whisper (for videos with no subtitle file)
 ```
 
-It runs `pip install -e .`, which uses `setup.py` to create `video-transcript.exe`, `video-study.exe`, `video-quiz.exe` and `video-feynman.exe`. It also makes sure Python's Scripts folder is on your user PATH, so the commands work in CMD, PowerShell and Windows Terminal. Open a **new** terminal afterwards.
+It runs `pip install -e .`, which uses `setup.py` to create `video-transcript.exe`, `video-study.exe`, `video-quiz.exe`, `video-feynman.exe` and `video-chapters.exe`. It also makes sure Python's Scripts folder is on your user PATH, so the commands work in CMD, PowerShell and Windows Terminal. Open a **new** terminal afterwards.
 
 The install is editable (`-e`), so changes you make to the code here take effect immediately with no reinstall. If you move this folder, run `install.bat` again.
 
@@ -104,6 +104,21 @@ Learn by explaining. It picks one of the course's key concepts (ones due for rev
 | `video-feynman study --list` | every concept with your last score and next review date |
 
 Scores feed the spaced-repetition schedule (a low score brings the concept back tomorrow), and every attempt is kept in `feynman_log.json`. Transcripts are read from `study\..\transcripts`; use `--transcripts DIR` if yours are elsewhere.
+
+### video-chapters
+Chapter markers for every lesson, and a skip list of sections that only repeat earlier lessons, for when you rewatch a course.
+
+```
+video-chapters "C:\Videos\Some Course\transcripts"
+```
+
+It goes through the lessons in order, one request each, and shows Claude an outline of the lessons before, so it can flag a section as "repeats 1.2, Why testing is necessary" and say whether skipping it loses anything. It writes to `chapters\` next to `transcripts\`:
+
+- `<lesson>.md`: a chapter list ready to paste into a YouTube description, and a table of what each chapter covers and what you can skip
+- `CHAPTERS.md`: all lessons' chapters in one file
+- `SKIP_LIST.md`: every skippable section with its time range, what it repeats, and the total minutes saved
+
+Lessons already done are skipped on re-runs (`--force` to redo, `--only "Module 2"`, `--dry-run`, `--model`).
 
 ## Importing flashcards into Anki
 File → Import → `all_flashcards.csv`. The fields are Front, Back and Tags (the module name), separated by commas.

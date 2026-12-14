@@ -6,7 +6,7 @@ here = Path(__file__).parent
 
 setup(
     name="video-learning",
-    version="0.1.0",
+    version="0.2.0",
     description="Turn course videos into transcripts, then into notes, flashcards and quizzes with Claude.",
     long_description=(here / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
@@ -29,6 +29,7 @@ setup(
             "video-study=video_learning.study:main",
             "video-quiz=video_learning.quiz:main",
             "video-feynman=video_learning.feynman:main",
+            "video-chapters=video_learning.chapters:main",
             "video-learning-fix-path=video_learning.pathfix:main",
         ],
     },
