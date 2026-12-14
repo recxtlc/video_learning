@@ -37,6 +37,17 @@ RESERVE_SECONDS = 240
 TRANSCRIBE_FORMATS = {".mp3", ".mp4", ".wav", ".flac", ".ogg", ".amr", ".webm", ".m4a"}
 
 
+def fatal(e: Exception) -> bool:
+    """Errors that will fail for every unit too (no credentials, no model access): stop the step."""
+    try:
+        import anthropic
+    except ImportError:
+        return False
+    if isinstance(e, (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError)):
+        return True
+    return isinstance(e, TypeError) and "authentication" in str(e).lower()  # client built without credentials
+
+
 def prefix(course_id: str) -> str:
     return f"courses/{course_id}/"
 
@@ -157,9 +168,13 @@ class Pipeline:
         work = Path(tempfile.mkdtemp(prefix="vl-"))
         try:
             getattr(self, f"_{step}")(course, work, time_left)
-        except Exception as e:  # record it on the course; pressing Process again resumes
+        except (Exception, SystemExit) as e:  # record it on the course; pressing Process again resumes
             self.log(traceback.format_exc())
-            self.db.update(course_id, status="error", message=f"{step} failed: {e}")
+            msg = f"{step} failed: {e}"
+            if isinstance(e, Exception) and fatal(e):
+                msg = (f"{step} failed: Claude can't be reached ({e}). Locally: set ANTHROPIC_API_KEY or run "
+                       "`ant auth login`, restart video-web, then press Process again. On AWS: check Bedrock model access.")
+            self.db.update(course_id, status="error", message=msg)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -246,6 +261,8 @@ class Pipeline:
             try:
                 pack, _ = study.generate_pack(self.client, self.model, name, text, self.cards, self.questions)
             except Exception as e:
+                if fatal(e):
+                    raise
                 self._warn(cid, f"Study pack for {name} failed: {e}")
                 continue
             study.write_pack(dest, name, files, study.clean_pack(pack, seed=name))
@@ -274,6 +291,8 @@ class Pipeline:
             try:
                 qs, _ = study.generate_exam(self.client, self.model, name, text, prof, self.questions)
             except Exception as e:
+                if fatal(e):
+                    raise
                 self._warn(cid, f"Exam questions for {name} failed: {e}")
                 continue
             title = self.store.get_json(f"{p}study/{dest.name}/study_pack.json", {}).get("title", name)
@@ -298,6 +317,8 @@ class Pipeline:
             try:
                 chap.chapter_lesson(self.client, self.model, name, files[0], done, order)
             except Exception as e:
+                if fatal(e):
+                    raise
                 self._warn(cid, f"Chapters for {name} failed: {e}")
                 continue
             chap.write_outputs(cdir, order, done)

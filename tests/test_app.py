@@ -158,3 +158,19 @@ def test_answers_in_parallel_and_in_a_batch(app):
     progress = store.get_json(f"courses/{cid}/study/progress.json")
     assert status == 200 and len(progress["cards"]) == 20 and set(progress["exam-istqb"]) == {"q1", "q2"}
     assert call("POST", f"/api/courses/{cid}/answers", {"answers": [{"kind": "cards", "key": "a", "quality": 9}]})[0] == 400
+
+
+def test_missing_credentials_stop_with_a_clear_error(tmp_path):
+    def no_key():
+        raise TypeError("Could not resolve authentication method. Expected one of api_key ...")
+
+    store, db, q = LocalStore(tmp_path / "files"), LocalDB(tmp_path / "c.json"), Queue()
+    api = API(store, db, q)
+    pipe = Pipeline(store, db, q, LocalTranscriber(), client_factory=no_key, log=lambda *a: None)
+    cid = json.loads(api.handle("POST", "/api/courses", "", b'{"name": "x"}')[2])["id"]
+    store.put(f"courses/{cid}/uploads/a.txt", b"Hello there.")
+    api.handle("POST", f"/api/courses/{cid}/process", "", b"{}")
+    while q:
+        pipe.run(*q.pop(0))
+    course = db.get(cid)
+    assert course["status"] == "error" and "ANTHROPIC_API_KEY" in course["message"] and not course.get("warnings")
