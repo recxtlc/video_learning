@@ -15,6 +15,7 @@ setup(
     python_requires=">=3.9",
     install_requires=[
         "anthropic>=0.40",
+        "yt-dlp>=2025.1.1",  # YouTube / playlist input
     ],
     extras_require={
         # only needed for videos that have no subtitle file

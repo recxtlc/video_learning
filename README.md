@@ -33,14 +33,25 @@ video-study      "C:\Videos\Some Course\transcripts"
 video-quiz       "C:\Videos\Some Course\study"
 ```
 
+Or start from YouTube instead of a folder:
+
+```
+video-transcript "https://www.youtube.com/playlist?list=..."
+```
+
 ### video-transcript
-For each video, it uses the subtitle file next to it (`.srt` / `.vtt`) if there is one. Otherwise it transcribes the audio locally with Whisper. The output is one Markdown file per lesson, plus `_ALL_TRANSCRIPTS.md`.
+For each video, it uses the subtitle file next to it (`.srt` / `.vtt`) if there is one. Otherwise it transcribes the audio locally with Whisper. The output is one Markdown file per lesson, plus `_ALL_TRANSCRIPTS.md`. A folder of subtitle files with no videos works too.
+
+**YouTube:** pass a video or playlist URL instead of a folder. It makes a folder named after the playlist (in the current folder, or `--dir`), downloads only the captions (the uploader's own if there are any, otherwise YouTube's automatic ones; the rolling repeats in automatic captions are removed), and then works as above. A video with no captions at all has just its audio downloaded for Whisper. Re-running the same URL skips videos already downloaded, so you can add new playlist videos later.
 
 | Option | |
 |---|---|
 | `--out DIR` | output folder (default `<videos>\transcripts`) |
 | `--force-whisper` | ignore subtitle files |
 | `--whisper-model small` | `tiny` / `base` / `small` / `medium` / `large-v3` |
+| `--dir DIR` | URL only: where to create the course folder (default: current folder) |
+| `--items 1-5` | URL only: which playlist videos, e.g. `1-5` or `1,3,7` |
+| `--lang en` | URL only: caption language (default `en`) |
 
 ### video-study
 This sends one request to Claude per module and writes a folder per module containing:
