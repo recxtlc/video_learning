@@ -36,7 +36,8 @@ def answers(monkeypatch):
 
 
 class FakeClaude:
-    """Stands in for anthropic.Anthropic: answers each forced tool call with canned input."""
+    """Stands in for anthropic.Anthropic: answers each structured-output request with canned JSON.
+    The request is matched to a response by the result name llm.call_tool puts in the system prompt."""
 
     def __init__(self, responses: dict):
         self.responses = responses  # tool name -> dict, or callable(kwargs) -> dict
@@ -46,13 +47,18 @@ class FakeClaude:
     def create(self, **kwargs):
         from types import SimpleNamespace as NS
 
+        import json
+
         self.calls.append(kwargs)
-        name = kwargs["tool_choice"]["name"]
+        assert "tool_choice" not in kwargs and "tools" not in kwargs  # forced tools 400 on Sonnet 5.5
+        schema = kwargs["output_config"]["format"]["schema"]
+        assert schema["additionalProperties"] is False
+        name = next(n for n in self.responses if f"({n})" in kwargs["system"])
         out = self.responses[name]
         data = out(kwargs) if callable(out) else out
         return NS(
-            stop_reason="tool_use",
-            content=[NS(type="tool_use", name=name, input=data)],
+            stop_reason="end_turn",
+            content=[NS(type="text", text=json.dumps(data))],
             usage=NS(input_tokens=100, output_tokens=50),
         )
 

@@ -41,9 +41,9 @@ import re
 import sys
 from pathlib import Path
 
-from .exams import exam_tool, profile, slug
+from .exams import exam_tool, profile
+from .llm import DEFAULT_MODEL, call_tool, get_client
 
-DEFAULT_MODEL = os.environ.get("VIDEO_STUDY_MODEL", "claude-sonnet-5-5")
 COMBINED_NAME = "_ALL_TRANSCRIPTS.md"
 MAX_CHARS = 400_000  # ~100k tokens; beyond this, use --per lesson
 
@@ -141,20 +141,7 @@ def generate_pack(client, model: str, unit: str, text: str, cards: int, question
         f"and exactly {questions} quiz questions (fewer cards is fine if the content is thin).\n\n"
         f"<transcript>\n{text}\n</transcript>"
     )
-    msg = client.messages.create(
-        model=model,
-        max_tokens=16000,
-        system=SYSTEM_PROMPT,
-        tools=[STUDY_TOOL],
-        tool_choice={"type": "tool", "name": STUDY_TOOL["name"]},
-        messages=[{"role": "user", "content": prompt}],
-    )
-    if msg.stop_reason == "max_tokens":
-        raise RuntimeError("response was cut off (max_tokens); try --per lesson or fewer --cards/--questions")
-    block = next((b for b in msg.content if b.type == "tool_use"), None)
-    if block is None:
-        raise RuntimeError("Claude did not return study material")
-    return block.input, msg.usage
+    return call_tool(client, model, SYSTEM_PROMPT, prompt, STUDY_TOOL)
 
 
 EXAM_SYSTEM = """You are an experienced exam-question writer for professional certifications.
@@ -174,20 +161,8 @@ def generate_exam(client, model: str, unit: str, text: str, prof: dict, question
         f"(fewer only if the transcript really has too little examinable content).\n\n"
         f"<transcript>\n{text}\n</transcript>"
     )
-    msg = client.messages.create(
-        model=model,
-        max_tokens=16000,
-        system=EXAM_SYSTEM,
-        tools=[tool],
-        tool_choice={"type": "tool", "name": tool["name"]},
-        messages=[{"role": "user", "content": prompt}],
-    )
-    if msg.stop_reason == "max_tokens":
-        raise RuntimeError("response was cut off (max_tokens); try fewer --questions")
-    block = next((b for b in msg.content if b.type == "tool_use"), None)
-    if block is None:
-        raise RuntimeError("Claude did not return exam questions")
-    return clean_questions(block.input.get("questions", []), seed=unit + prof["key"]), msg.usage
+    data, usage = call_tool(client, model, EXAM_SYSTEM, prompt, tool)
+    return clean_questions(data.get("questions", []), seed=unit + prof["key"]), usage
 
 
 def clean_questions(items: list[dict], seed: str) -> list[dict]:
@@ -341,17 +316,7 @@ def main(argv: list[str] | None = None) -> None:
             print(f"  {name}  ({len(files)} file(s), ~{chars // 4:,} tokens)")
         return
 
-    if todo:
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            sys.exit(
-                "ANTHROPIC_API_KEY is not set.\n"
-                "Create a key at https://console.anthropic.com/ then run:\n"
-                '  setx ANTHROPIC_API_KEY "sk-ant-..."\n'
-                "and open a new terminal."
-            )
-        import anthropic
-
-        client = anthropic.Anthropic(max_retries=4)
+    client = get_client() if todo else None
 
     total_in = total_out = 0
     failures = 0
