@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import shutil
 from pathlib import Path
 
@@ -68,7 +69,7 @@ class LocalStore(Store):
     def put(self, key, data, content_type=None):
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         tmp.write_bytes(data)
         os.replace(tmp, path)
 

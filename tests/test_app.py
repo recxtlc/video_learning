@@ -143,3 +143,18 @@ def test_no_uploads_is_an_error(app):
     drain()
     _, course = call("GET", f"/api/courses/{course['id']}")
     assert course["status"] == "error" and "No videos" in course["message"]
+
+
+def test_answers_in_parallel_and_in_a_batch(app):
+    from concurrent.futures import ThreadPoolExecutor
+
+    call, drain, fake, store = app
+    _, course = call("POST", "/api/courses", {"name": "x"})
+    cid = course["id"]
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda i: call("POST", f"/api/courses/{cid}/answers", {"kind": "cards", "key": f"k{i}", "quality": 4}), range(20)))
+    status, _ = call("POST", f"/api/courses/{cid}/answers", {"answers": [{"kind": "exam-istqb", "key": "q1", "quality": 4},
+                                                                         {"kind": "exam-istqb", "key": "q2", "quality": 1}]})
+    progress = store.get_json(f"courses/{cid}/study/progress.json")
+    assert status == 200 and len(progress["cards"]) == 20 and set(progress["exam-istqb"]) == {"q1", "q2"}
+    assert call("POST", f"/api/courses/{cid}/answers", {"answers": [{"kind": "cards", "key": "a", "quality": 9}]})[0] == 400

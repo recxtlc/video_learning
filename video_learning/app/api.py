@@ -21,6 +21,7 @@ All routes are under /api and, when an access token is configured, need the head
 from __future__ import annotations
 
 import hmac
+import threading
 import json
 import random
 import re
@@ -50,6 +51,7 @@ class API:
         self.token, self.model, self.client_factory = access_token, model, client_factory
         self.local_uploads = local_uploads
         self._client = None
+        self._progress_lock = threading.Lock()  # read-modify-write of progress.json
 
     # ------------------------------------------------------------ plumbing
 
@@ -210,17 +212,21 @@ class API:
         return {"mode": mode, "kind": kind, "items": items, "exam": info}
 
     def post_answers(self, course, rest, q, data):
-        kind, key = data.get("kind"), data.get("key")
-        quality = data.get("quality")
-        quality = GRADE.get(quality, quality)
-        if not kind or not key or not isinstance(quality, int) or not 0 <= quality <= 5:
-            raise HTTPError(400, "need kind, key and quality (0-5 or forgot/hard/good/easy)")
+        """Record one answer ({kind, key, quality}) or several ({answers: [...]}) in one write."""
+        answers = data.get("answers") if isinstance(data.get("answers"), list) else [data]
+        for a in answers:
+            a["quality"] = GRADE.get(a.get("quality"), a.get("quality"))
+            if not a.get("kind") or not a.get("key") or not isinstance(a["quality"], int) or not 0 <= a["quality"] <= 5:
+                raise HTTPError(400, "need kind, key and quality (0-5 or forgot/hard/good/easy)")
         pkey = prefix(course["id"]) + "study/progress.json"
-        progress = self.store.get_json(pkey, {})
-        states = progress.setdefault(kind, {})
-        states[key] = schedule(states.get(key), quality, date.today())
-        self.store.put_json(pkey, progress)
-        return states[key]
+        with self._progress_lock:
+            progress = self.store.get_json(pkey, {})
+            for a in answers:
+                states = progress.setdefault(a["kind"], {})
+                states[a["key"]] = schedule(states.get(a["key"]), a["quality"], date.today())
+            self.store.put_json(pkey, progress)
+        last = answers[-1]
+        return progress[last["kind"]][last["key"]]
 
     def get_stats(self, course, rest, q, data):
         progress, today = self.progress(course), date.today()
@@ -276,13 +282,14 @@ class API:
         )
         fb, _ = call_tool(self.client, self.model, fey.SYSTEM, prompt, fey.TOOL)
         sp = prefix(course["id"]) + "study/"
-        progress = self.store.get_json(sp + "progress.json", {})
-        states = progress.setdefault("feynman", {})
-        states[cid] = schedule(states.get(cid), fey.quality(int(fb["score"])), date.today())
-        self.store.put_json(sp + "progress.json", progress)
-        log = self.store.get_json(sp + "feynman_log.json", [])
-        log.append({"id": cid, "term": concept["term"], "unit": concept["unit"],
+        with self._progress_lock:
+            progress = self.store.get_json(sp + "progress.json", {})
+            states = progress.setdefault("feynman", {})
+            states[cid] = schedule(states.get(cid), fey.quality(int(fb["score"])), date.today())
+            self.store.put_json(sp + "progress.json", progress)
+            log = self.store.get_json(sp + "feynman_log.json", [])
+            log.append({"id": cid, "term": concept["term"], "unit": concept["unit"],
                     "when": datetime.now().isoformat(timespec="seconds"),
-                    "explanation": explanation, "score": fb["score"], "feedback": fb})
-        self.store.put_json(sp + "feynman_log.json", log)
+                        "explanation": explanation, "score": fb["score"], "feedback": fb})
+            self.store.put_json(sp + "feynman_log.json", log)
         return {**fb, "next_review": progress["feynman"][cid]["due"]}
