@@ -158,6 +158,23 @@ def write_outputs(out: Path, order: list[str], done: dict) -> tuple[int, int]:
     return n_skips, total_skip
 
 
+def chapter_lesson(client, model: str, name: str, file: Path, done: dict, order: list[str]):
+    """Chapter one lesson, using the earlier lessons in `done` as context; store it in `done`."""
+    text = file.read_text(encoding="utf-8")
+    stamps = timestamps(text)
+    prompt = (
+        f"Outline of the earlier lessons in this course:\n{outline(done, order[: order.index(name)])}\n\n"
+        f"Now the lesson to chapter: {name}\n\n<transcript>\n{text}\n</transcript>"
+    )
+    data, usage = call_tool(client, model, SYSTEM, prompt, TOOL)
+    chapters = clean_chapters(data.get("chapters", []), stamps)
+    if not chapters:
+        raise RuntimeError("no usable chapters returned")
+    end = (max(stamps) + 60) if stamps else chapters[-1]["start_sec"] + 60
+    done[name] = {"lesson_summary": data.get("lesson_summary", ""), "chapters": chapters, "end_sec": end}
+    return usage
+
+
 def main(argv: list[str] | None = None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -193,24 +210,14 @@ def main(argv: list[str] | None = None) -> None:
     client = get_client() if todo else None
     failures = 0
     for i, (name, files) in enumerate(todo, 1):
-        text = files[0].read_text(encoding="utf-8")
-        stamps = timestamps(text)
         print(f"[{i}/{len(todo)}] {name}", flush=True)
-        prompt = (
-            f"Outline of the earlier lessons in this course:\n{outline(done, order[: order.index(name)])}\n\n"
-            f"Now the lesson to chapter: {name}\n\n<transcript>\n{text}\n</transcript>"
-        )
         try:
-            data, usage = call_tool(client, args.model, SYSTEM, prompt, TOOL)
-            chapters = clean_chapters(data.get("chapters", []), stamps)
-            if not chapters:
-                raise RuntimeError("no usable chapters returned")
+            usage = chapter_lesson(client, args.model, name, files[0], done, order)
         except Exception as e:  # keep going with the other lessons
             print(f"  FAILED: {e}")
             failures += 1
             continue
-        end = (max(stamps) + 60) if stamps else chapters[-1]["start_sec"] + 60
-        done[name] = {"lesson_summary": data.get("lesson_summary", ""), "chapters": chapters, "end_sec": end}
+        chapters = done[name]["chapters"]
         n_skip = sum(c["skip"] for c in chapters)
         print(f"  {len(chapters)} chapters" + (f", {n_skip} skippable" if n_skip else "")
               + f" ({usage.input_tokens:,} in / {usage.output_tokens:,} out tokens)")

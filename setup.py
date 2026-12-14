@@ -11,7 +11,8 @@ setup(
     long_description=(here / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
     author="Alex Nkosi",
-    packages=find_packages(),
+    packages=find_packages(exclude=["tests"]),
+    package_data={"video_learning.app": ["web/*"]},
     python_requires=">=3.9",
     install_requires=[
         "anthropic>=0.40",
@@ -33,6 +34,7 @@ setup(
             "video-quiz=video_learning.quiz:main",
             "video-feynman=video_learning.feynman:main",
             "video-chapters=video_learning.chapters:main",
+            "video-web=video_learning.app.server:main",
             "video-learning-fix-path=video_learning.pathfix:main",
         ],
     },
