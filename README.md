@@ -65,8 +65,20 @@ Units that are already done are skipped, so re-running only does what's missing.
 | `--only "Module 3"` | just matching units |
 | `--cards 20 --questions 10` | amount per unit |
 | `--model NAME` | default `claude-sonnet-5-5` (or set `VIDEO_STUDY_MODEL`) |
-| `--force` | regenerate existing packs |
+| `--exam istqb` | also write exam-style questions (see below) |
+| `--force` | regenerate existing packs (with `--exam`: regenerate the exam questions) |
 | `--dry-run` | show units and rough token counts, no API calls |
+
+### Exam-style questions (e.g. ISTQB)
+```
+video-study "C:\Videos\ISTQB\transcripts" --exam istqb --questions 15
+video-quiz  "C:\Videos\ISTQB\study" --exam istqb
+```
+`--exam istqb` makes one extra request per unit and writes `exam_istqb.md` next to the notes (the questions are also stored in `study_pack.json`, so they survive `--force` on the pack). Questions follow the CTFL v4.0 format: each is tagged K1 (remember), K2 (understand) or K3 (apply a technique to a scenario), uses ISTQB glossary terms, and has four options with one correct answer and classic-confusion distractors.
+
+`video-quiz --exam istqb` runs a mock exam of 40 questions (or `-n`), shows each question's K-level, and at the end gives your score per K-level, PASS or not against the 65% pass mark, and your time against the real 60-minute budget. Answers feed the same spaced-repetition schedule, so `--exam istqb --review` works too.
+
+Any other exam name works as well (`--exam "AWS SAA-C03"`): it gets a generic exam-style prompt with Remember / Understand / Apply levels and no pass mark.
 
 ### video-quiz
 | | |

@@ -7,6 +7,7 @@ video-quiz - practise in the terminal with the material made by `video-study`.
   video-quiz "C:\\course\\study" --retry          only questions/cards you got wrong before
   video-quiz "C:\\course\\study" --cards --review spaced repetition: what's due today, plus new cards
   video-quiz "C:\\course\\study" --stats          how many cards/questions are due, learning, new
+  video-quiz "C:\\course\\study" --exam istqb     mock exam from `video-study --exam istqb` questions
 
 Wrong answers are remembered in <study folder>/missed.json so --retry can drill them.
 
@@ -22,8 +23,11 @@ import json
 import random
 import sys
 import textwrap
+import time
 from datetime import date, timedelta
 from pathlib import Path
+
+from .exams import profile
 
 LETTERS = "abcd"
 
@@ -79,14 +83,15 @@ def show_stats(items: list[dict], key: str, states: dict, kind: str, today: date
           f"{tomorrow} due tomorrow, {mature} known well (21+ day interval)")
 
 
-def load(path: Path, only: str | None) -> tuple[list[dict], list[dict]]:
+def load(path: Path, only: str | None, exam: str | None = None) -> tuple[list[dict], list[dict]]:
     files = [path] if path.is_file() else sorted(path.rglob("study_pack.json"))
     questions, cards = [], []
     for f in files:
         data = json.loads(f.read_text(encoding="utf-8"))
         if only and only.lower() not in data["unit"].lower():
             continue
-        questions += [{**q, "unit": data["unit"]} for q in data.get("quiz", [])]
+        quiz = data.get("exams", {}).get(exam, {}).get("questions", []) if exam else data.get("quiz", [])
+        questions += [{**q, "unit": data["unit"]} for q in quiz]
         cards += [{**c, "unit": data["unit"]} for c in data.get("flashcards", [])]
     return questions, cards
 
@@ -103,10 +108,16 @@ def ask(prompt: str) -> str:
         raise SystemExit(0)
 
 
-def run_quiz(items: list[dict], grades: dict[str, int]) -> tuple[list[str], list[str]]:
+def run_quiz(items: list[dict], grades: dict[str, int], exam: dict | None = None) -> tuple[list[str], list[str]]:
     answered, missed, score = [], [], 0
+    started = time.monotonic()
+
+    def done():
+        return finish(score, answered, missed, items, exam, time.monotonic() - started)
+
     for i, q in enumerate(items, 1):
-        print(f"\n--- Question {i}/{len(items)}  ({q['unit']})")
+        tag = f"  [{q['level']}{', ' + q['section'] if q.get('section') else ''}]" if q.get("level") else ""
+        print(f"\n--- Question {i}/{len(items)}  ({q['unit']}){tag}")
         print(wrap(q["question"]))
         for j, opt in enumerate(q["options"]):
             print(wrap(f"{LETTERS[j]}) {opt}", "  "))
@@ -115,7 +126,7 @@ def run_quiz(items: list[dict], grades: dict[str, int]) -> tuple[list[str], list
         while ans not in valid:
             ans = ask(f"Your answer [{'/'.join(valid)}, q to quit]: ")
             if ans == "q":
-                return finish(score, answered, missed)
+                return done()
         correct = LETTERS[q["answer_index"]]
         answered.append(q["question"])
         if ans == correct:
@@ -127,12 +138,28 @@ def run_quiz(items: list[dict], grades: dict[str, int]) -> tuple[list[str], list
             missed.append(q["question"])
             grades[q["question"]] = QUIZ_WRONG
         print(wrap(q["explanation"], "  "))
-    return finish(score, answered, missed)
+    return done()
 
 
-def finish(score: int, answered: list[str], missed: list[str]) -> tuple[list[str], list[str]]:
-    if answered:
-        print(f"\nScore: {score}/{len(answered)} ({score * 100 // len(answered)}%)")
+def finish(score: int, answered: list[str], missed: list[str], items: list[dict] | None = None,
+           exam: dict | None = None, seconds: float = 0) -> tuple[list[str], list[str]]:
+    if not answered:
+        return answered, missed
+    pct = score * 100 // len(answered)
+    print(f"\nScore: {score}/{len(answered)} ({pct}%)")
+    if exam:
+        by_q = {q["question"]: q for q in items or []}
+        for level in exam["levels"]:
+            asked = [a for a in answered if by_q.get(a, {}).get("level") == level]
+            if asked:
+                right = sum(a not in missed for a in asked)
+                print(f"  {level}: {right}/{len(asked)}")
+        if exam["pass_percent"]:
+            verdict = "PASS" if pct >= exam["pass_percent"] else "not yet a pass"
+            print(f"{exam['name']} pass mark is {exam['pass_percent']}%: {verdict}.")
+        if exam["minutes"] and exam["questions"]:
+            budget = exam["minutes"] * 60 / exam["questions"] * len(answered)
+            print(f"Time: {seconds / 60:.1f} min (the real exam allows {budget / 60:.1f} min for {len(answered)} questions).")
     return answered, missed
 
 
@@ -168,14 +195,20 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--review", action="store_true", help="spaced repetition: only items due today, plus some new ones")
     ap.add_argument("--new", type=int, default=10, help="with --review: most new (never seen) items to add (default 10)")
     ap.add_argument("--stats", action="store_true", help="show how many items are due / new / known, then exit")
+    ap.add_argument("--exam", help="use exam-style questions from `video-study --exam NAME`, e.g. istqb (default number = a full exam)")
     ap.add_argument("--in-order", action="store_true", help="don't shuffle")
     args = ap.parse_args(argv)
 
     path = args.study.resolve()
     if not path.exists():
         sys.exit(f"Not found: {path}")
-    questions, cards = load(path, args.only)
+    exam = profile(args.exam) if args.exam and not args.cards else None
+    questions, cards = load(path, args.only, exam["key"] if exam else None)
     items, key, kind = (cards, "front", "cards") if args.cards else (questions, "question", "questions")
+    if exam:
+        kind = f"exam-{exam['key']}"
+        if not items:
+            sys.exit(f'No {exam["name"]} questions yet. Make them with:  video-study <transcripts> --exam {args.exam}')
 
     folder = path if path.is_dir() else path.parent
     missed_file = folder / "missed.json"
@@ -202,12 +235,12 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(f"Nothing due today - nice.{nxt}")
         sys.exit("Nothing to practise." + (" No missed items left - nice." if args.retry else " Run video-study first."))
 
-    number = args.number if args.number is not None else (0 if args.review else 10)
+    number = args.number if args.number is not None else (0 if args.review else (exam or {}).get("questions") or 10)
     if number:
         items = items[:number]
 
     grades: dict[str, int] = {}
-    answered, missed_now = run_cards(items, grades) if args.cards else run_quiz(items, grades)
+    answered, missed_now = run_cards(items, grades) if args.cards else run_quiz(items, grades, exam)
 
     for k, quality in grades.items():
         states[k] = schedule(states.get(k), quality, today)
