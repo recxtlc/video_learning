@@ -23,6 +23,11 @@ Usage:
   video-transcript "C:\\path\\to\\course" --force-whisper   # ignore subtitle files
   video-transcript "https://www.youtube.com/playlist?list=..."   # -> .\\<playlist title>\\transcripts
   video-transcript "https://youtu.be/..." --dir "C:\\Videos" --lang en
+  video-transcript "s3://my-bucket/courses/istqb"     # -> .\\istqb\\transcripts
+
+.txt files are treated as ready-made transcripts (e.g. copied from the Udemy or
+Pluralsight transcript panel). Timestamps on their own line, or at the start of a
+line ("1:05 Next we..."), are kept; without them the text is split into paragraphs.
 """
 from __future__ import annotations
 
@@ -35,6 +40,8 @@ from pathlib import Path
 
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".m4a", ".mp3", ".opus", ".wav"}
 SUB_EXTS = {".srt", ".vtt"}
+TEXT_EXTS = {".txt"}  # transcripts pasted from a course site (Udemy, Pluralsight...) or saved by hand
+TEXT_TS_RE = re.compile(r"^\[?((?:\d{1,2}:)?\d{1,2}:\d{2})\]?\s*(.*)$")
 PARAGRAPH_SECONDS = 60  # start a new timestamped paragraph roughly every minute
 
 TIME_RE = re.compile(
@@ -134,16 +141,60 @@ def lesson_stem(sub: Path) -> str:
     return LANG_SUFFIX_RE.sub("", sub.stem)
 
 
+def parse_text_transcript(path: Path) -> list[tuple[float | None, str]]:
+    """A pasted transcript (.txt) as paragraphs. Keeps timestamps when the text has them."""
+    raw = path.read_text(encoding="utf-8-sig", errors="replace")
+    cues: list[tuple[float, str]] = []
+    pending = None
+    for line in (l.strip() for l in raw.splitlines()):
+        if not line:
+            continue
+        m = TEXT_TS_RE.match(line)
+        if m:
+            parts = [int(x) for x in m.group(1).split(":")]
+            sec = parts[-1] + 60 * parts[-2] + (3600 * parts[0] if len(parts) == 3 else 0)
+            if m.group(2):
+                cues.append((sec, m.group(2)))
+            else:
+                pending = sec
+        elif pending is not None or cues:
+            cues.append((pending if pending is not None else cues[-1][0], line))
+            pending = None
+        else:
+            cues.append((None, line))
+    if cues and all(s is not None for s, _ in cues):
+        return cues_to_paragraphs(cues)
+    # No timestamps: paragraphs of about 6 sentences.
+    words = re.sub(r"\s+", " ", " ".join(t for _, t in cues)).strip()
+    sentences = re.split(r"(?<=[.!?])\s+", words) if words else []
+    return [(None, " ".join(sentences[i:i + 6])) for i in range(0, len(sentences), 6)]
+
+
+def render(paras: list[tuple[float | None, str]]) -> str:
+    return "\n\n".join(f"**[{fmt_ts(s)}]** {t}" if s is not None else t for s, t in paras)
+
+
+def lesson_body(path: Path, force_whisper: bool = False, whisper_model: str = "small") -> tuple[str, str]:
+    """Markdown body for one lesson file (video/audio, subtitle or .txt) and where it came from."""
+    ext = path.suffix.lower()
+    if ext in TEXT_EXTS:
+        return render(parse_text_transcript(path)), f"text ({path.name})"
+    sub = path if ext in SUB_EXTS else (None if force_whisper else find_subtitle(path))
+    if sub:
+        return render(cues_to_paragraphs(parse_subtitles(sub))), f"subtitles ({sub.name})"
+    return render(cues_to_paragraphs(transcribe_with_whisper(path, whisper_model))), f"whisper ({whisper_model})"
+
+
 def find_lessons(root: Path, out: Path) -> list[Path]:
-    """Every video/audio file, plus subtitle files that have no video next to them
-    (e.g. captions downloaded from YouTube), in course order."""
+    """Every video/audio file, plus subtitle and .txt transcript files that have no video
+    next to them (e.g. captions downloaded from YouTube), in course order."""
     files = [p for p in root.rglob("*") if p.is_file() and out not in p.parents]
     media = [p for p in files if p.suffix.lower() in VIDEO_EXTS]
     have = {(p.parent, p.stem) for p in media}
     loose_subs: dict[tuple[Path, str], Path] = {}
     for p in sorted(files, key=lambda p: (".en" not in p.name.lower(), p.name)):
-        if p.suffix.lower() in SUB_EXTS:
-            key = (p.parent, lesson_stem(p))
+        if p.suffix.lower() in SUB_EXTS | TEXT_EXTS:
+            key = (p.parent, lesson_stem(p) if p.suffix.lower() in SUB_EXTS else p.stem)
             if key not in have and key not in loose_subs:
                 loose_subs[key] = p
     return sorted(media + list(loose_subs.values()), key=lambda p: natural_key(p.relative_to(root)))
@@ -153,6 +204,38 @@ def find_lessons(root: Path, out: Path) -> list[Path]:
 
 def is_url(s: str) -> bool:
     return bool(re.match(r"https?://", s, re.I))
+
+
+def fetch_s3(uri: str, parent: Path) -> Path:
+    """Download the videos, subtitles and .txt transcripts under s3://bucket/prefix into
+    <parent>/<last part of prefix>, keeping sub-folders. Files already there are skipped."""
+    try:
+        import boto3
+    except ImportError:
+        sys.exit("S3 input needs boto3. Install it with:  pip install boto3")
+    m = re.match(r"s3://([^/]+)/?(.*)$", uri)
+    if not m:
+        sys.exit(f"Not an S3 URI: {uri}")
+    bucket, prefix = m.group(1), m.group(2).strip("/")
+    course = parent / safe_name(prefix.rsplit("/", 1)[-1] if prefix else bucket)
+    s3 = boto3.client("s3")
+    wanted = VIDEO_EXTS | SUB_EXTS | TEXT_EXTS
+    n = 0
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix + "/" if prefix else ""):
+        for obj in page.get("Contents", []):
+            key = obj["Key"]
+            rel = key[len(prefix):].lstrip("/") if prefix else key
+            if not rel or Path(rel).suffix.lower() not in wanted:
+                continue
+            dest = course / Path(*rel.split("/"))
+            if dest.exists() and dest.stat().st_size == obj["Size"]:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            print(f"  downloading {rel}")
+            s3.download_file(bucket, key, str(dest))
+            n += 1
+    print(f"{n} file(s) downloaded -> {course}")
+    return course
 
 
 def safe_name(name: str) -> str:
@@ -238,9 +321,9 @@ def main(argv: list[str] | None = None) -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     ap = argparse.ArgumentParser(prog="video-transcript", description="Turn a folder of videos, or a YouTube video/playlist, into transcripts.")
-    ap.add_argument("folder", help="folder containing the videos (searched recursively), or a YouTube video/playlist URL")
+    ap.add_argument("folder", help="folder with videos, subtitles or .txt transcripts (searched recursively), a YouTube video/playlist URL, or s3://bucket/prefix")
     ap.add_argument("--out", type=Path, help="output folder (default: <folder>/transcripts)")
-    ap.add_argument("--dir", type=Path, default=Path.cwd(), help="for a URL: where to create the course folder (default: current folder)")
+    ap.add_argument("--dir", type=Path, default=Path.cwd(), help="for a URL or s3://: where to create the course folder (default: current folder)")
     ap.add_argument("--lang", default="en", help="for a URL: caption language (default: en)")
     ap.add_argument("--items", help="for a playlist: which videos, e.g. 1-5 or 1,3,7 (default: all)")
     ap.add_argument("--force-whisper", action="store_true", help="ignore subtitle files, always transcribe audio")
@@ -249,6 +332,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if is_url(args.folder):
         root = fetch_url(args.folder, args.dir.resolve(), args.lang, args.force_whisper, args.items).resolve()
+    elif args.folder.lower().startswith("s3://"):
+        root = fetch_s3(args.folder, args.dir.resolve()).resolve()
     else:
         root = Path(args.folder).resolve()
     if not root.exists():
@@ -256,22 +341,17 @@ def main(argv: list[str] | None = None) -> None:
     out: Path = (args.out or root / "transcripts").resolve()
     videos = find_lessons(root, out)
     if not videos:
-        sys.exit(f"No videos or subtitle files found in {root}")
+        sys.exit(f"No videos, subtitle files or .txt transcripts found in {root}")
 
     combined = [f"# {root.name} - full transcript\n"]
     current_section = None
     for i, video in enumerate(videos, 1):
         rel = video.relative_to(root)
-        is_sub = video.suffix.lower() in SUB_EXTS
-        if is_sub:
+        if video.suffix.lower() in SUB_EXTS:
             rel = rel.with_name(lesson_stem(video) + video.suffix)
-        sub = video if is_sub else (None if args.force_whisper else find_subtitle(video))
-        source = f"subtitles ({sub.name})" if sub else f"whisper ({args.whisper_model})"
-        print(f"[{i}/{len(videos)}] {rel.with_suffix('')}  <- {source}")
-
-        cues = parse_subtitles(sub) if sub else transcribe_with_whisper(video, args.whisper_model)
-        paras = cues_to_paragraphs(cues)
-        body = "\n\n".join(f"**[{fmt_ts(s)}]** {t}" for s, t in paras)
+        print(f"[{i}/{len(videos)}] {rel.with_suffix('')}", flush=True)
+        body, source = lesson_body(video, args.force_whisper, args.whisper_model)
+        print(f"    <- {source}")
 
         dest = out / rel.with_suffix(".md")
         dest.parent.mkdir(parents=True, exist_ok=True)

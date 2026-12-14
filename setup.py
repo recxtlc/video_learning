@@ -20,6 +20,9 @@ setup(
     extras_require={
         # only needed for videos that have no subtitle file
         "whisper": ["faster-whisper>=1.0"],
+        # s3:// input, and the AWS version (see infra/)
+        "aws": ["boto3>=1.34", "anthropic[bedrock]>=2.0"],
+        "dev": ["pytest", "moto[s3,dynamodb,sqs]>=5"],
     },
     # Each entry becomes a real .exe in Python's Scripts folder, so the commands
     # run directly in CMD / PowerShell / Windows Terminal - no "python script.py".

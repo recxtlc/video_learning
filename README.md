@@ -40,7 +40,9 @@ video-transcript "https://www.youtube.com/playlist?list=..."
 ```
 
 ### video-transcript
-For each video, it uses the subtitle file next to it (`.srt` / `.vtt`) if there is one. Otherwise it transcribes the audio locally with Whisper. The output is one Markdown file per lesson, plus `_ALL_TRANSCRIPTS.md`. A folder of subtitle files with no videos works too.
+For each video, it uses the subtitle file next to it (`.srt` / `.vtt`) if there is one. Otherwise it transcribes the audio locally with Whisper. The output is one Markdown file per lesson, plus `_ALL_TRANSCRIPTS.md`. A folder of subtitle files with no videos works too, and so do `.txt` transcripts (for example copied from the Udemy or Pluralsight transcript panel; timestamps like `1:05` on their own line or at the start of a line are kept).
+
+**S3:** `video-transcript s3://my-bucket/courses/istqb` downloads the videos, subtitles and `.txt` files under that prefix into `.\istqb\` (or `--dir`), keeping sub-folders, then works as above. It needs `pip install boto3` and your AWS credentials.
 
 **YouTube:** pass a video or playlist URL instead of a folder. It makes a folder named after the playlist (in the current folder, or `--dir`), downloads only the captions (the uploader's own if there are any, otherwise YouTube's automatic ones; the rolling repeats in automatic captions are removed), and then works as above. A video with no captions at all has just its audio downloaded for Whisper. Re-running the same URL skips videos already downloaded, so you can add new playlist videos later.
 
