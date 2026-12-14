@@ -45,6 +45,8 @@ def fatal(e: Exception) -> bool:
         return False
     if isinstance(e, (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError)):
         return True
+    if isinstance(e, anthropic.BadRequestError) and "credit balance" in str(e).lower():
+        return True  # no API credits left
     return isinstance(e, TypeError) and "authentication" in str(e).lower()  # client built without credentials
 
 
@@ -171,7 +173,10 @@ class Pipeline:
         except (Exception, SystemExit) as e:  # record it on the course; pressing Process again resumes
             self.log(traceback.format_exc())
             msg = f"{step} failed: {e}"
-            if isinstance(e, Exception) and fatal(e):
+            if isinstance(e, Exception) and "credit balance" in str(e).lower():
+                msg = (f"{step} failed: the Anthropic account has no API credits. Add credits at "
+                       "console.anthropic.com (Billing), then press Process again.")
+            elif isinstance(e, Exception) and fatal(e):
                 msg = (f"{step} failed: Claude can't be reached ({e}). Locally: set ANTHROPIC_API_KEY or run "
                        "`ant auth login`, restart video-web, then press Process again. On AWS: check Bedrock model access.")
             self.db.update(course_id, status="error", message=msg)
