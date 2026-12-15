@@ -122,6 +122,30 @@ It goes through the lessons in order, one request each, and shows Claude an outl
 
 Lessons already done are skipped on re-runs (`--force` to redo, `--only "Module 2"`, `--dry-run`, `--model`).
 
+### video-strategy
+
+Turn a trading educator's videos into a strict, numbered rules spec: market context, timeframes,
+entry, confirmation, stop loss, targets, invalidation, risk and trade management, one section per
+setup (e.g. CRT, break and retest). Every rule links to the lesson and timestamp it came from.
+
+```
+video-strategy "C:\Courses\CRT\transcripts"
+video-strategy "C:\Courses\CRT\transcripts" --only "Module 2" --force
+```
+
+What you get in `strategy\`:
+
+- `STRATEGY_RULES.md`: numbered rules (`CRT-E1`, `CRT-S2`...) with testable conditions where the
+  video gives enough detail (`close[1] < range_low AND close[0] > range_low`).
+  Rules marked ⚠ use vague words ("strong candle", "near the level") that need a number before
+  they can be coded. A "Contradictions between lessons" list shows where lessons disagree, and
+  "Open questions" lists what you'd still have to decide to build an EA or a backtest.
+- `strategy.json`: the same as data, for code.
+- `rules_by_lesson.json`: what each lesson said. A re-run only reads new lessons.
+
+It writes down what the videos teach. It doesn't judge whether the strategy is profitable, so
+backtest it before trading it.
+
 ## Web app
 
 Everything above also works in the browser: create a course, drop in its folder, then read the
