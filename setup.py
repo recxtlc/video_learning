@@ -34,6 +34,7 @@ setup(
             "video-quiz=video_learning.quiz:main",
             "video-feynman=video_learning.feynman:main",
             "video-chapters=video_learning.chapters:main",
+            "video-strategy=video_learning.strategy:main",
             "video-web=video_learning.app.server:main",
             "video-learning-fix-path=video_learning.pathfix:main",
         ],
